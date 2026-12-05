@@ -1,0 +1,7 @@
+# Build output (the .exe is published on the Releases page instead)
+/build/
+/GameDisplaySwitcher.exe
+
+# Per-computer settings, created on first run
+/settings.ini
+*.broken
