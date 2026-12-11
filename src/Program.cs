@@ -1,4 +1,4 @@
-// Entry point for Game Display Switcher.
+// Entry point for Competitive Display by Chomero.
 
 using System;
 using System.Collections.Generic;
@@ -23,6 +23,8 @@ namespace GameDisplaySwitcher
     // =====================================================================
     static class Program
     {
+        // Still the pre-1.3.0 names on purpose: an old GameDisplaySwitcher.exe and the renamed exe
+        // must never run at the same time, or both would switch the screen.
         const string MutexName = "Local\\GameDisplaySwitcher.Instance";
         const string ShowEventName = "Local\\GameDisplaySwitcher.Show";
 
@@ -31,7 +33,7 @@ namespace GameDisplaySwitcher
         {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) =>
-                MessageBox.Show("เกิดข้อผิดพลาด: " + e.Exception.Message, "Game Display Switcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("เกิดข้อผิดพลาด: " + e.Exception.Message, MainForm.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -56,6 +58,7 @@ namespace GameDisplaySwitcher
                         try { EventWaitHandle.OpenExisting(ShowEventName).Set(); } catch { }
                     return 0;
                 }
+                Startup.MigrateOldName();
                 var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
                 Application.Run(new MainForm(Config.LoadOrCreate(), showEvent, false, startHidden));
                 GC.KeepAlive(mutex);

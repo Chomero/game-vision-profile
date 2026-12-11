@@ -1,4 +1,4 @@
-# Game Display Switcher
+# Competitive Display by Chomero
 
 กดครั้งเดียว เปลี่ยนจอสำหรับเล่นเกมให้ครบ: ความละเอียด, รีเฟรชเรต (Hz) และความสดของสี (NVIDIA Digital Vibrance หรือ AMD Saturation)
 พอปิดเกม โปรแกรมคืนค่าปกติให้เอง
@@ -7,7 +7,7 @@
 
 ## ดาวน์โหลด
 
-1. ไปที่หน้า **[Releases](../../releases/latest)** แล้วโหลด `GameDisplaySwitcher.exe`
+1. ไปที่หน้า **[Releases](../../releases/latest)** แล้วโหลด `CompetitiveDisplay.exe`
 2. เอาไปวางในโฟลเดอร์ไหนก็ได้ เช่น `D:\game vision profile`
 3. ดับเบิลคลิกเปิด ไม่ต้องติดตั้ง
 
@@ -35,7 +35,7 @@
 
 ## เปิดครั้งแรก / ย้ายคอม
 
-1. โหลด `GameDisplaySwitcher.exe` จาก Releases แล้วเปิด
+1. โหลด `CompetitiveDisplay.exe` จาก Releases แล้วเปิด
 2. เปิดครั้งแรก โปรแกรมสร้าง `settings.ini` ไว้ข้าง ๆ ตัวโปรแกรมให้เอง มีโปรไฟล์ตั้งไว้ให้แล้ว (ปรับได้ที่ "แก้ไขโปรไฟล์"):
    - VALORANT: 1440 × 1080, 144 Hz, สี 90% (AMD: 180)
    - PUBG: 1720 × 1080, 144 Hz, สี 70% (AMD: 140)
@@ -47,6 +47,15 @@
    - AMD: AMD Software → Settings → Display → Custom Resolutions
 4. ถ้าอยากให้เปิดพร้อม Windows ให้ติ๊กใหม่ในเครื่องนั้น
 5. การ์ด AMD: ถ้ากดโปรไฟล์แล้วขนาดจอเปลี่ยนแต่สีไม่เปลี่ยน ให้เปิด **Custom Color** ใน AMD Software → Settings → Display ก่อน
+
+## อัปเดตจากเวอร์ชันเก่า (Game Display Switcher)
+
+ตั้งแต่ 1.3.0 โปรแกรมเปลี่ยนชื่อจาก Game Display Switcher (`GameDisplaySwitcher.exe`) เป็น Competitive Display by Chomero (`CompetitiveDisplay.exe`)
+
+1. ปิดตัวเก่า: คลิกขวาไอคอนมุมขวาล่าง → ออก
+2. วาง `CompetitiveDisplay.exe` ในโฟลเดอร์เดิม (ที่มี `settings.ini`) โปรไฟล์ทั้งหมดยังอยู่
+3. เปิดตัวใหม่ครั้งแรก ถ้าตัวเก่าตั้งให้เปิดพร้อม Windows ไว้ ตัวใหม่จะย้ายมาเปิดแทนเอง
+4. ลบ `GameDisplaySwitcher.exe` ทิ้งได้เลย
 
 ## เรื่อง anti-cheat (Vanguard / BattlEye)
 
@@ -67,11 +76,11 @@
 .\build.ps1
 ```
 
-ได้ `GameDisplaySwitcher.exe` ข้าง ๆ สคริปต์ (ถ้าโปรแกรมเปิดอยู่ สคริปต์จะย้ายตัวเก่าไปไว้ใน `build\` ให้เอง)
+ได้ `CompetitiveDisplay.exe` ข้าง ๆ สคริปต์ (ถ้าโปรแกรมเปิดอยู่ สคริปต์จะย้ายตัวเก่าไปไว้ใน `build\` ให้เอง) ไอคอนโปรแกรมทำจากรูป `assets\icon.png`
 
 | ไฟล์ | หน้าที่ |
 | --- | --- |
 | `src/Core.cs` | เปลี่ยนจอ, NVIDIA Digital Vibrance, AMD Saturation, ตรวจเกม, ไฟล์ตั้งค่า, เปิดพร้อม Windows |
 | `src/Ui.cs` | หน้าตาโปรแกรมและหน้าแก้ไขโปรไฟล์ |
 | `src/Program.cs` | จุดเริ่มโปรแกรม |
-| `src/MakeIcon.cs` | วาดไอคอนโปรแกรมตอน build |
+| `src/MakeIcon.cs` | ทำไอคอนโปรแกรมจาก `assets\icon.png` ตอน build |

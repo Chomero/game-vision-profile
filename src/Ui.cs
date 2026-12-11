@@ -1,4 +1,4 @@
-﻿// User interface for Game Display Switcher: theme, custom-drawn controls,
+﻿// User interface for Competitive Display by Chomero: theme, custom-drawn controls,
 // the main window and the profile editor. C# 5 (see build.ps1).
 
 using System;
@@ -1041,7 +1041,7 @@ namespace GameDisplaySwitcher
         bool lastOk = true;
 
         const int WM_DISPLAYCHANGE = 0x007E;
-        const string AppName = "Game Display Switcher";
+        public const string AppName = "Competitive Display by Chomero";
 
         public MainForm(Config cfg, EventWaitHandle showEvent, bool preview, bool startHidden)
         {
@@ -1800,7 +1800,7 @@ namespace GameDisplaySwitcher
             {
                 cfg.Normal = oldNormal;
                 cfg.Games = oldGames;
-                MessageBox.Show(this, "บันทึกไม่ได้: " + ex.Message, "Game Display Switcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "บันทึกไม่ได้: " + ex.Message, MainForm.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             DialogResult = DialogResult.OK;

@@ -1,4 +1,4 @@
-﻿// Game Display Switcher
+﻿// Competitive Display by Chomero
 // One click per game: desktop resolution + refresh rate + NVIDIA Digital Vibrance / AMD Saturation,
 // and an automatic switch back to the normal settings when the game closes.
 //
@@ -21,10 +21,11 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyTitle("Game Display Switcher")]
-[assembly: System.Reflection.AssemblyProduct("Game Display Switcher")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyTitle("Competitive Display by Chomero")]
+[assembly: System.Reflection.AssemblyProduct("Competitive Display by Chomero")]
+[assembly: System.Reflection.AssemblyCompany("Chomero")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 
 namespace GameDisplaySwitcher
 {
@@ -897,7 +898,7 @@ namespace GameDisplaySwitcher
         public void Save()
         {
             var sb = new StringBuilder();
-            sb.AppendLine("; Game Display Switcher - settings (edit in the app: \"แก้ไขโปรไฟล์\")");
+            sb.AppendLine("; Competitive Display by Chomero - settings (edit in the app: \"แก้ไขโปรไฟล์\")");
             sb.AppendLine("; Vibrance   = NVIDIA Digital Vibrance like NVIDIA Control Panel (50 = NVIDIA default, 100 = max)");
             sb.AppendLine("; Saturation = AMD Saturation like AMD Software (100 = AMD default, 200 = max)");
             sb.AppendLine("; Process  = game process name; when it closes the app switches back to [Normal]");
@@ -920,9 +921,28 @@ namespace GameDisplaySwitcher
     static class Startup
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string ValueName = "GameDisplaySwitcher";
+        const string ValueName = "CompetitiveDisplay";
+        const string OldValueName = "GameDisplaySwitcher";   // before 1.3.0 (Game Display Switcher)
 
         static string Command { get { return "\"" + Application.ExecutablePath + "\" --tray"; } }
+
+        /// <summary>
+        /// The program used to be GameDisplaySwitcher.exe. If that one was set to start with Windows,
+        /// point the setting at this exe instead so the user does not have to tick it again.
+        /// </summary>
+        public static void MigrateOldName()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    if (k == null || k.GetValue(OldValueName) == null) return;
+                    k.DeleteValue(OldValueName, false);
+                    if (k.GetValue(ValueName) == null) k.SetValue(ValueName, Command);
+                }
+            }
+            catch { }
+        }
 
         /// <summary>True when Windows will start this copy of the program at sign-in.</summary>
         public static bool IsEnabled()

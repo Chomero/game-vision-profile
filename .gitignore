@@ -1,5 +1,6 @@
 # Build output (the .exe is published on the Releases page instead)
 /build/
+/CompetitiveDisplay.exe
 /GameDisplaySwitcher.exe
 
 # Per-computer settings, created on first run
