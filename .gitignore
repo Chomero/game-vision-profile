@@ -6,3 +6,7 @@
 # Per-computer settings, created on first run
 /settings.ini
 *.broken
+
+# Only the cropped icon is kept in git; other pictures in assets/ stay local
+/assets/*
+!/assets/icon.png
