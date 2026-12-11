@@ -10,3 +10,6 @@
 # Only the cropped icon is kept in git; other pictures in assets/ stay local
 /assets/*
 !/assets/icon.png
+!/assets/banner.jpg
+!/assets/sticker-ok.png
+!/assets/sticker-error.png

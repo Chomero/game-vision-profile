@@ -104,7 +104,13 @@ namespace GameDisplaySwitcher
                 if (which == "editor-normal") ed.ShowProfile(0);
                 f = ed;
             }
-            else f = new MainForm(cfg, null, true, false);
+            else
+            {
+                var main = new MainForm(cfg, null, true, false);
+                if (which == "main-ok") main.DemoMessage(true);
+                if (which == "main-error") main.DemoMessage(false);
+                f = main;
+            }
             f.StartPosition = FormStartPosition.Manual;
             f.Location = new Point(-10000, -10000);
             f.ShowInTaskbar = false;

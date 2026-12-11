@@ -25,8 +25,14 @@ if ($LASTEXITCODE -ne 0) { throw 'icon generation failed' }
 
 $sources = Get-ChildItem "$root\src\*.cs" | Where-Object { $_.Name -ne 'MakeIcon.cs' } | ForEach-Object { $_.FullName }
 $built = Join-Path $obj "$name.exe"
+# Artwork for the main window: header banner and status stickers (each optional; the app works without them).
+$extra = @()
+foreach ($art in 'banner.jpg', 'sticker-ok.png', 'sticker-error.png') {
+    $file = Join-Path $root "assets\$art"
+    if (Test-Path $file) { $extra += "/resource:$file,GameDisplaySwitcher.$art" }
+}
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:anycpu `
-    "/out:$built" "/win32icon:$obj\app.ico" "/resource:$obj\app.ico,GameDisplaySwitcher.app.ico" `
+    "/out:$built" "/win32icon:$obj\app.ico" "/resource:$obj\app.ico,GameDisplaySwitcher.app.ico" @extra `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     $sources
 if ($LASTEXITCODE -ne 0) { throw 'build failed' }

@@ -16,21 +16,46 @@ using System.Windows.Forms;
 namespace GameDisplaySwitcher
 {
     // =====================================================================
-    //  Theme. Graphite monochrome; colour only appears inside the little
-    //  screen previews, where it stands for each profile's colour boost.
+    //  Theme. Night navy and spider-lily blue, taken from the Chomero artwork
+    //  in the header. Blue only marks what is on: the active profile, ticked
+    //  options, the main button.
     // =====================================================================
     static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(15, 15, 16);
-        public static readonly Color Surface = Color.FromArgb(24, 24, 26);
-        public static readonly Color SurfaceHover = Color.FromArgb(31, 31, 34);
-        public static readonly Color SurfacePress = Color.FromArgb(39, 39, 43);
-        public static readonly Color Line = Color.FromArgb(37, 37, 41);
-        public static readonly Color LineStrong = Color.FromArgb(66, 66, 72);
-        public static readonly Color Text = Color.FromArgb(234, 234, 236);
-        public static readonly Color Text2 = Color.FromArgb(152, 152, 160);
-        public static readonly Color Text3 = Color.FromArgb(98, 98, 106);
-        public static readonly Color Error = Color.FromArgb(236, 114, 102);
+        public static readonly Color Bg = Color.FromArgb(10, 13, 32);
+        public static readonly Color Surface = Color.FromArgb(19, 25, 58);
+        public static readonly Color SurfaceHover = Color.FromArgb(25, 33, 74);
+        public static readonly Color SurfacePress = Color.FromArgb(32, 42, 92);
+        public static readonly Color Line = Color.FromArgb(29, 37, 80);
+        public static readonly Color LineStrong = Color.FromArgb(50, 62, 120);
+        public static readonly Color Text = Color.FromArgb(234, 237, 250);
+        public static readonly Color Text2 = Color.FromArgb(150, 160, 205);
+        public static readonly Color Text3 = Color.FromArgb(98, 108, 158);
+        public static readonly Color Accent = Color.FromArgb(58, 88, 255);
+        public static readonly Color AccentHover = Color.FromArgb(84, 111, 255);
+        public static readonly Color AccentPress = Color.FromArgb(44, 70, 220);
+        public static readonly Color AccentText = Color.FromArgb(132, 156, 255);
+        public static readonly Color Error = Color.FromArgb(255, 120, 130);
+
+        static readonly Dictionary<string, Image> art = new Dictionary<string, Image>();
+
+        /// <summary>Chomero artwork built into the exe from assets\ (null if the build had none).</summary>
+        public static Image Art(string name)
+        {
+            Image img;
+            if (art.TryGetValue(name, out img)) return img;
+            img = null;
+            try
+            {
+                using (var s = typeof(Theme).Assembly.GetManifestResourceStream("GameDisplaySwitcher." + name))
+                    if (s != null) using (var src = Image.FromStream(s)) img = new Bitmap(src);
+            }
+            catch { img = null; }
+            art[name] = img;
+            return img;
+        }
+
+        public static Image Banner { get { return Art("banner.jpg"); } }
 
         static readonly string thaiFont = Pick("Leelawadee UI", "Leelawadee", "Tahoma");
         static readonly string numFont = Pick("Bahnschrift", "Segoe UI");
@@ -98,6 +123,13 @@ namespace GameDisplaySwitcher
             }
         }
 
+        public static int RunsWidth(Graphics g, IList<Run> runs, int gap)
+        {
+            int total = 0;
+            foreach (var r in runs) total += TextRenderer.MeasureText(g, r.Text, r.Font, Size.Empty, RunFlags).Width + gap;
+            return runs.Count > 0 ? total - gap : 0;
+        }
+
         public static Run[] Specs(int w, int h, int hz, string colour, float size, Color color)
         {
             var dot = new Run("·", Num(size), Text3);
@@ -110,7 +142,7 @@ namespace GameDisplaySwitcher
         }
 
         // ---------- profile icon tiles ----------
-        public static readonly Color Tile = Color.FromArgb(33, 33, 36);
+        public static readonly Color Tile = Color.FromArgb(24, 31, 70);
 
         /// <summary>
         /// Rounded tile with the game's own icon (taken from the game's files on this PC),
@@ -216,6 +248,9 @@ namespace GameDisplaySwitcher
             {
                 int on = 1;
                 if (DwmSetWindowAttribute(hwnd, 20, ref on, 4) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, 4);
+                // Windows 11: navy caption to match the window (Windows 10 ignores this and stays dark grey).
+                int caption = Bg.R | (Bg.G << 8) | (Bg.B << 16);
+                DwmSetWindowAttribute(hwnd, 35, ref caption, 4);
             }
             catch { }
         }
@@ -512,7 +547,9 @@ namespace GameDisplaySwitcher
         public string Hint = "";
         public bool Active, First = true, Last = true;
 
-        public ProfileRow() { Height = 64; }
+        public const int RowHeight = 54;
+
+        public ProfileRow() { Height = RowHeight; }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -520,38 +557,52 @@ namespace GameDisplaySwitcher
             ClearBg(g);
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            Color fill = Pressed ? Theme.SurfacePress : (Hover ? Theme.SurfaceHover : Theme.Surface);
-            using (var path = Theme.Round(new Rectangle(0, 0, Width, Height), 8, First, Last))
-            using (var b = new SolidBrush(fill))
-                g.FillPath(b, path);
-            if (!Last)
-                using (var p = new Pen(Theme.Line)) g.DrawLine(p, 76, Height - 1, Width, Height - 1);
+            // A plain list: rows only get a fill while hovered, pressed or active.
+            bool filled = Pressed || Hover || Active;
+            if (filled)
+            {
+                Color fill = Pressed ? Theme.SurfacePress : (Hover ? Theme.SurfaceHover : Theme.Surface);
+                using (var path = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), 6))
+                using (var b = new SolidBrush(fill))
+                    g.FillPath(b, path);
+            }
+            else if (!Last)
+            {
+                using (var p = new Pen(Theme.Line)) g.DrawLine(p, 58, Height - 1, Width - 12, Height - 1);
+            }
 
             var pr = Preset;
-            Theme.DrawTile(g, new Rectangle(16, (Height - 44) / 2, 44, 44), pr);
+            Theme.DrawTile(g, new Rectangle(12, (Height - 34) / 2, 34, 34), pr);
 
-            TextRenderer.DrawText(g, Title, Theme.For(Title, 12.5f, true), new Rectangle(76, 10, Width - 76 - 110, 26),
-                Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
-                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-            Theme.DrawRuns(g, Theme.Specs(pr.Width, pr.Height, pr.Hz, ColorControl.Format(pr), 9.5f, Theme.Text2), 76, 36, 18, 6);
+            // Right: settings, then the radio mark.
+            int cx = Width - 22, cy = Height / 2;
+            var specs = Theme.Specs(pr.Width, pr.Height, pr.Hz, ColorControl.Format(pr), 9.5f, Active ? Theme.Text : Theme.Text2);
+            int sw = Theme.RunsWidth(g, specs, 5);
+            int sx = cx - 22 - sw;
+            Theme.DrawRuns(g, specs, sx, 0, Height, 5);
 
-            int cx = Width - 30, cy = Height / 2;
+            // Left: name, with the launch hint under it.
+            const TextFormatFlags T = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
+                                      TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            int tw = Math.Max(40, sx - 16 - 58);
+            if (Hint.Length > 0)
+            {
+                TextRenderer.DrawText(g, Title, Theme.For(Title, 11.5f, true), new Rectangle(58, 8, tw, 22), Theme.Text, T);
+                TextRenderer.DrawText(g, Hint, Theme.UI(8.5f), new Rectangle(58, 30, tw, 16), Theme.Text3, T);
+            }
+            else
+            {
+                TextRenderer.DrawText(g, Title, Theme.For(Title, 11.5f, true), new Rectangle(58, 0, tw, Height), Theme.Text, T);
+            }
+
             if (Active)
             {
-                using (var pen = new Pen(Theme.Text, 1.6f)) g.DrawEllipse(pen, cx - 8, cy - 8, 16, 16);
-                using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, cx - 4, cy - 4, 8, 8);
+                using (var pen = new Pen(Theme.Accent, 1.8f)) g.DrawEllipse(pen, cx - 8, cy - 8, 16, 16);
+                using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, cx - 4, cy - 4, 8, 8);
             }
             else
             {
                 using (var pen = new Pen(Hover ? Theme.Text3 : Theme.LineStrong, 1.4f)) g.DrawEllipse(pen, cx - 8, cy - 8, 16, 16);
-            }
-
-            if (Hint.Length > 0)
-            {
-                var f = Theme.UI(8.5f);
-                int hw = TextRenderer.MeasureText(g, Hint, f, Size.Empty, TextFormatFlags.NoPadding).Width;
-                TextRenderer.DrawText(g, Hint, f, new Rectangle(cx - 22 - hw, cy - 10, hw + 2, 20), Theme.Text3,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             }
 
             if (ShowFocus) Theme.FocusRing(g, ClientRectangle);
@@ -594,8 +645,8 @@ namespace GameDisplaySwitcher
             {
                 if (isChecked)
                 {
-                    using (var b = new SolidBrush(Theme.Text)) g.FillPath(b, path);
-                    using (var pen = new Pen(Theme.Bg, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    using (var b = new SolidBrush(Hover ? Theme.AccentHover : Theme.Accent)) g.FillPath(b, path);
+                    using (var pen = new Pen(Color.White, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                         g.DrawLines(pen, new[] { new Point(box.X + 4, box.Y + 8), new Point(box.X + 7, box.Y + 11), new Point(box.X + 11, box.Y + 4) });
                 }
                 else
@@ -647,9 +698,9 @@ namespace GameDisplaySwitcher
             switch (Kind)
             {
                 case ButtonKind.Primary:
-                    fill = Pressed ? Color.FromArgb(196, 196, 200) : (Hover ? Color.White : Theme.Text);
+                    fill = Pressed ? Theme.AccentPress : (Hover ? Theme.AccentHover : Theme.Accent);
                     border = fill;
-                    fg = Theme.Bg;
+                    fg = Color.White;
                     break;
                 case ButtonKind.Quiet:
                     fill = Pressed ? Theme.SurfacePress : (Hover ? Theme.SurfaceHover : bg);
@@ -726,7 +777,7 @@ namespace GameDisplaySwitcher
             using (var path = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), 6))
             {
                 using (var b = new SolidBrush(Theme.Surface)) g.FillPath(b, path);
-                using (var p = new Pen(Box.Focused ? Theme.Text3 : Theme.Line)) g.DrawPath(p, path);
+                using (var p = new Pen(Box.Focused ? Theme.Accent : Theme.Line)) g.DrawPath(p, path);
             }
         }
     }
@@ -817,7 +868,7 @@ namespace GameDisplaySwitcher
             using (var p = new Pen(Theme.LineStrong))
                 for (int t = min; t <= max; t += Math.Max(1, TickStep)) { int x = XFor(t); g.DrawLine(p, x, cy + 9, x, cy + 12); }
             using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, Left0, cy - 2, Right0 - Left0, 4);
-            using (var b = new SolidBrush(Theme.Text2)) g.FillRectangle(b, Left0, cy - 2, xv - Left0, 4);
+            using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, Left0, cy - 2, xv - Left0, 4);
             int r = (Hover || dragging || Focused) ? 8 : 7;
             using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, xv - r, cy - r, r * 2, r * 2);
         }
@@ -887,7 +938,7 @@ namespace GameDisplaySwitcher
                 if (m == selected)
                 {
                     ev.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                    using (var b = new SolidBrush(Theme.Text))
+                    using (var b = new SolidBrush(Theme.AccentText))
                         ev.Graphics.FillEllipse(b, ev.Bounds.Right - 22, ev.Bounds.Y + ev.Bounds.Height / 2 - 3, 7, 7);
                 }
             };
@@ -929,7 +980,7 @@ namespace GameDisplaySwitcher
             using (var path = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), 6))
             {
                 using (var b = new SolidBrush(Pressed ? Theme.SurfacePress : (Hover ? Theme.SurfaceHover : Theme.Surface))) g.FillPath(b, path);
-                using (var p = new Pen(Focused ? Theme.Text3 : (Hover ? Theme.LineStrong : Theme.Line))) g.DrawPath(p, path);
+                using (var p = new Pen(Focused ? Theme.Accent : (Hover ? Theme.LineStrong : Theme.Line))) g.DrawPath(p, path);
             }
             if (selected != null)
             {
@@ -946,6 +997,36 @@ namespace GameDisplaySwitcher
             int cx = Width - 18, cy = Height / 2;
             using (var pen = new Pen(Theme.Text2, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                 g.DrawLines(pen, new[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) });
+        }
+    }
+
+    /// <summary>Little Chomero sticker beside the status message: a grin when it worked, shock when it didn't.</summary>
+    class Sticker : Control
+    {
+        Image image;
+
+        public Sticker()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+        }
+
+        public Image Image
+        {
+            get { return image; }
+            set { image = value; Visible = value != null; Invalidate(); }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            if (image == null) return;
+            double k = Math.Min(Width / (double)image.Width, Height / (double)image.Height);
+            int w = (int)Math.Round(image.Width * k), h = (int)Math.Round(image.Height * k);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(image, new Rectangle((Width - w) / 2, (Height - h) / 2, w, h));
         }
     }
 
@@ -973,45 +1054,77 @@ namespace GameDisplaySwitcher
         }
     }
 
-    /// <summary>Main window header: what the screen is set to right now.</summary>
+    /// <summary>
+    /// Main window header: the Chomero artwork fading into the window, the program name,
+    /// and what the screen is set to right now.
+    /// </summary>
     class Readout : Control
     {
         public Mode Current;
         public int Colour = -1;       // vibrance % (NVIDIA) or saturation (AMD); -1 = unknown
         public Preset ActivePreset;   // profile matching the screen right now (null = none)
 
+        public const int ArtHeight = 170;
+
         public Readout()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
                      ControlStyles.ResizeRedraw, true);
-            Height = 66;
+            Height = 186;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
-            TextRenderer.DrawText(g, "จอตอนนี้", Theme.UI(8.5f), new Rectangle(0, 0, 200, 18), Theme.Text3,
-                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding);
+            g.Clear(Theme.Bg);
+
+            var art = Theme.Banner;
+            if (art != null)
+            {
+                // Cover the width, keep the picture's proportions, anchor at the top.
+                int h = (int)Math.Round(art.Height * (Width / (double)art.Width));
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(art, new Rectangle(0, 0, Width, Math.Max(h, ArtHeight)));
+                g.PixelOffsetMode = PixelOffsetMode.Default;
+
+                // Fade into the window at the bottom, and darken the left so the name stays readable.
+                // (The brush rectangle starts a pixel above the filled area: GDI+ gradients wrap their first row.)
+                const int fadeTop = 80;
+                using (var fade = new LinearGradientBrush(new Rectangle(0, fadeTop - 1, Width, ArtHeight - fadeTop + 1),
+                           Color.FromArgb(0, Theme.Bg), Theme.Bg, LinearGradientMode.Vertical))
+                    g.FillRectangle(fade, 0, fadeTop, Width, ArtHeight - fadeTop);
+                using (var b = new SolidBrush(Theme.Bg)) g.FillRectangle(b, 0, ArtHeight - 1, Width, Height - ArtHeight + 1);
+                using (var shade = new LinearGradientBrush(new Rectangle(-1, 0, 301, Height), Color.FromArgb(170, Theme.Bg),
+                           Color.FromArgb(0, Theme.Bg), LinearGradientMode.Horizontal))
+                    g.FillRectangle(shade, 0, 100, 300, Height - 100);
+            }
+
+            const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+            TextRenderer.DrawText(g, "Competitive Display", Theme.Num(18f, true), new Point(22, Height - 66), Theme.Text, L);
+            TextRenderer.DrawText(g, "by Chomero", Theme.Num(10.5f), new Point(24, Height - 34), Theme.AccentText, L);
+
+            // Right side: the screen right now.
+            const TextFormatFlags R = TextFormatFlags.Right | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+            TextRenderer.DrawText(g, "จอตอนนี้", Theme.UI(8.5f), new Rectangle(0, Height - 58, Width - 22, 18), Theme.Text2, R);
             if (Current == null)
             {
-                TextRenderer.DrawText(g, "อ่านค่าจอไม่ได้", Theme.UI(12f), new Rectangle(0, 22, Width, 36), Theme.Text2,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, "อ่านค่าจอไม่ได้", Theme.UI(10f), new Rectangle(0, Height - 38, Width - 22, 22), Theme.Text2, R);
                 return;
             }
-            var dot = new Theme.Run("·", Theme.Num(17f), Theme.Text3);
+            var dot = new Theme.Run("·", Theme.Num(11f), Theme.Text3);
             var runs = new List<Theme.Run>
             {
-                new Theme.Run(Current.W + " × " + Current.H, Theme.Num(17f, true), Theme.Text), dot,
-                new Theme.Run(Current.Hz + " Hz", Theme.Num(17f, true), Theme.Text)
+                new Theme.Run(Current.W + " × " + Current.H, Theme.Num(11f, true), Theme.Text), dot,
+                new Theme.Run(Current.Hz + " Hz", Theme.Num(11f, true), Theme.Text)
             };
             if (Colour >= 0)
             {
                 runs.Add(dot);
-                runs.Add(new Theme.Run("สี " + ColorControl.Format(Colour), Theme.UI(15f, true), Theme.Text));
+                runs.Add(new Theme.Run("สี " + ColorControl.Format(Colour), Theme.UI(10f, true), Theme.Text));
             }
-            Theme.DrawRuns(g, runs, -1, 20, 40, 9);
-            Theme.DrawTile(g, new Rectangle(Width - 46, 14, 46, 46), ActivePreset);
+            int w = Theme.RunsWidth(g, runs, 6);
+            Theme.DrawRuns(g, runs, Width - 22 - w, Height - 40, 22, 6);
         }
     }
 
@@ -1030,6 +1143,8 @@ namespace GameDisplaySwitcher
         readonly List<ToolStripMenuItem> trayItems = new List<ToolStripMenuItem>();
         Readout readout;
         Label lblMsg;
+        Sticker sticker;
+        bool lastSticker = true;
 
         Preset watching;      // game we switched to; switch back when its process ends
         bool seen;            // its process has been seen running
@@ -1117,21 +1232,22 @@ namespace GameDisplaySwitcher
             SuspendLayout();
             Controls.Clear();
             rows.Clear();
-            int W = ClientSize.Width, x = 26, w = W - 52, gx = 16, gw = W - 32, y = 22;
+            int W = ClientSize.Width, x = 24, w = W - 48, gx = 12, gw = W - 24, y = 0;
+            const int RowH = ProfileRow.RowHeight;
 
             readout = new Readout();
-            readout.SetBounds(x, y, w, 62);
+            readout.SetBounds(0, 0, W, 186);
             Controls.Add(readout);
-            y += 84;
+            y += 186 + 12;
 
             Controls.Add(Theme.Section("โปรไฟล์เกม", x, y));
-            y += 22;
+            y += 24;
             for (int i = 0; i < cfg.Games.Count; i++)
             {
                 var p = cfg.Games[i];
                 var row = AddRow(p, p.Name, gx, y, gw, i == 0, i == cfg.Games.Count - 1);
                 row.Click += async (s, e) => await ApplyPreset(p, true);
-                y += 64;
+                y += RowH;
             }
             if (cfg.Games.Count == 0)
             {
@@ -1143,12 +1259,12 @@ namespace GameDisplaySwitcher
                 y += 32;
             }
 
-            y += 18;
+            y += 16;
             Controls.Add(Theme.Section("หลังเล่นเสร็จ", x, y));
-            y += 22;
+            y += 24;
             var normalRow = AddRow(cfg.Normal, "ค่าปกติ", gx, y, gw, true, true);
             normalRow.Click += async (s, e) => await ApplyPreset(cfg.Normal, false);
-            y += 64 + 26;
+            y += RowH + 22;
 
             AddOption("กดโปรไฟล์เกมแล้วเปิดเกมให้ด้วย", cfg.LaunchGame, x, ref y, v => { cfg.LaunchGame = v; SaveConfig(); UpdateHints(); });
             AddOption("ปิดเกมแล้วคืนค่าปกติให้อัตโนมัติ", cfg.AutoRestore, x, ref y, v => { cfg.AutoRestore = v; SaveConfig(); });
@@ -1168,13 +1284,16 @@ namespace GameDisplaySwitcher
             Controls.Add(new Panel { BackColor = Theme.Line, Location = new Point(gx, y), Size = new Size(gw, 1) });
             y += 16;
 
+            sticker = new Sticker();
+            sticker.SetBounds(x - 6, y - 7, 48, 50);
+            Controls.Add(sticker);
             lblMsg = new Label
             {
-                AutoSize = false, Location = new Point(x - 2, y), Size = new Size(w - 150, 36),
+                AutoSize = false, Location = new Point(x + 46, y), Size = new Size(w - 150 - 48, 36),
                 ForeColor = Theme.Text2, Font = Theme.UI(9f), TextAlign = ContentAlignment.MiddleLeft
             };
             Controls.Add(lblMsg);
-            SetMessage(lastMessage, !lastOk);
+            SetMessage(lastMessage, !lastOk, lastSticker);
 
             var btnEdit = new FlatButton("แก้ไขโปรไฟล์", ButtonKind.Normal);
             btnEdit.SetBounds(gx + gw - 128, y, 128, 36);
@@ -1190,7 +1309,7 @@ namespace GameDisplaySwitcher
         ProfileRow AddRow(Preset p, string title, int x, int y, int w, bool first, bool last)
         {
             var row = new ProfileRow { Preset = p, Title = title, First = first, Last = last };
-            row.SetBounds(x, y, w, 64);
+            row.SetBounds(x, y, w, ProfileRow.RowHeight);
             Controls.Add(row);
             rows.Add(row);
             return row;
@@ -1209,7 +1328,7 @@ namespace GameDisplaySwitcher
         {
             foreach (var r in rows)
             {
-                r.Hint = (!r.Preset.IsNormal && cfg.LaunchGame && r.Preset.CanLaunch) ? "เปิดเกมให้" : "";
+                r.Hint = (!r.Preset.IsNormal && cfg.LaunchGame && r.Preset.CanLaunch) ? "กดแล้วเปิดเกมให้ด้วย" : "";
                 r.Invalidate();
             }
         }
@@ -1257,7 +1376,7 @@ namespace GameDisplaySwitcher
             if (busy) return;
             busy = true;
             string name = p.IsNormal ? "ค่าปกติ" : p.Name;
-            SetMessage("กำลังเปลี่ยนเป็น " + name + "…", false);
+            SetMessage("กำลังเปลี่ยนเป็น " + name + "…", false, false);
             var problems = new List<string>();
             bool launched = false;
             try
@@ -1375,12 +1494,23 @@ namespace GameDisplaySwitcher
             }
         }
 
-        void SetMessage(string text, bool error)
+        /// <param name="showSticker">false for "working on it" messages: the sticker is for results.</param>
+        void SetMessage(string text, bool error, bool showSticker = true)
         {
             lastMessage = text;
+            lastSticker = showSticker;
             if (lblMsg == null) return;
             lblMsg.Text = text;
             lblMsg.ForeColor = error ? Theme.Error : Theme.Text2;
+            if (sticker != null)
+                sticker.Image = (showSticker && text.Length > 0) ? Theme.Art(error ? "sticker-error.png" : "sticker-ok.png") : null;
+        }
+
+        /// <summary>For --snapshot only: show what a result message looks like.</summary>
+        public void DemoMessage(bool ok)
+        {
+            if (ok) SetMessage("เปลี่ยนเป็น VALORANT แล้ว  ·  20:15", false);
+            else SetMessage("ขนาดจอ 1720×1080 144Hz: จอนี้ไม่มีโหมดนี้", true);
         }
 
         void BalloonIfHidden(string title)
