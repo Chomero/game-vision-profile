@@ -1129,6 +1129,62 @@ namespace GameDisplaySwitcher
     }
 
     // =====================================================================
+    //  Staying out of the game's way. Everything here changes only this
+    //  app's own process (priority, power mode, memory), never the game's.
+    // =====================================================================
+    static class Lightweight
+    {
+        [DllImport("kernel32.dll")]
+        static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PowerThrottling info, int size);
+
+        [DllImport("kernel32.dll")]
+        static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PowerThrottling { public uint Version, ControlMask, StateMask; }
+
+        const int ProcessPowerThrottling = 4;
+        const uint ThrottleExecutionSpeed = 0x1;
+
+        /// <summary>Below-normal priority: when the game wants the CPU, the game wins.</summary>
+        public static void Start()
+        {
+            try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+        }
+
+        /// <summary>
+        /// Hidden in the tray: Windows "efficiency mode" (EcoQoS: low-power cores, low clocks) and
+        /// memory handed back to Windows. Window open: normal speed so clicks feel instant.
+        /// </summary>
+        public static void Background(bool hidden)
+        {
+            try
+            {
+                var s = new PowerThrottling { Version = 1, ControlMask = ThrottleExecutionSpeed, StateMask = hidden ? ThrottleExecutionSpeed : 0 };
+                SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref s, Marshal.SizeOf(typeof(PowerThrottling)));
+            }
+            catch { }   // older Windows 10 without this setting: nothing to do
+            if (hidden) Trim();
+        }
+
+        /// <summary>Give unused memory back to Windows (it comes back by itself if needed).</summary>
+        public static void Trim()
+        {
+            try
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                SetProcessWorkingSetSize(GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
+            }
+            catch { }
+        }
+    }
+
+    // =====================================================================
     //  Main window
     // =====================================================================
     class MainForm : Form
@@ -1186,10 +1242,10 @@ namespace GameDisplaySwitcher
                 tray.BalloonTipClicked += (s, e) => ShowMain();
                 BuildTrayMenu();
 
+                // Runs only while the window is open or a game is being watched (see UpdateTimer).
                 timer = new System.Windows.Forms.Timer();
                 timer.Interval = 2000;
                 timer.Tick += OnTick;
-                timer.Start();
 
                 if (showEvent != null)
                 {
@@ -1224,6 +1280,20 @@ namespace GameDisplaySwitcher
                 value = false;
             }
             base.SetVisibleCore(value);
+            if (!preview)
+            {
+                UpdateTimer();
+                Lightweight.Background(!value);
+            }
+        }
+
+        /// <summary>
+        /// The 2-second check only runs while it has work: the window is open (keep the readout fresh)
+        /// or a game is being watched (switch back when it closes). Otherwise nothing wakes up at all.
+        /// </summary>
+        void UpdateTimer()
+        {
+            if (timer != null) timer.Enabled = Visible || watching != null;
         }
 
         // ---------- layout ----------
@@ -1233,7 +1303,7 @@ namespace GameDisplaySwitcher
             Controls.Clear();
             rows.Clear();
             int W = ClientSize.Width, x = 24, w = W - 48, gx = 12, gw = W - 24, y = 0;
-            const int RowH = ProfileRow.RowHeight;
+            const int RowH = ProfileRow.RowHeight, MaxVisible = 4;
 
             readout = new Readout();
             readout.SetBounds(0, 0, W, 186);
@@ -1242,12 +1312,27 @@ namespace GameDisplaySwitcher
 
             Controls.Add(Theme.Section("โปรไฟล์เกม", x, y));
             y += 24;
-            for (int i = 0; i < cfg.Games.Count; i++)
+            if (cfg.Games.Count > 0)
             {
-                var p = cfg.Games[i];
-                var row = AddRow(p, p.Name, gx, y, gw, i == 0, i == cfg.Games.Count - 1);
-                row.Click += async (s, e) => await ApplyPreset(p, true);
-                y += RowH;
+                // Many games: the list scrolls (half a row peeks out so it's clear there's more)
+                // instead of making the window taller than the screen.
+                bool scrolls = cfg.Games.Count > MaxVisible;
+                int listH = scrolls ? MaxVisible * RowH + RowH / 2 : cfg.Games.Count * RowH;
+                var list = new Panel { AutoScroll = scrolls, BackColor = Theme.Bg };
+                list.SetBounds(gx, y, gw, listH);
+                if (scrolls) list.HandleCreated += (s, e) => Theme.DarkScrollbars(list);
+                int rw = scrolls ? gw - SystemInformation.VerticalScrollBarWidth - 4 : gw;
+                for (int i = 0; i < cfg.Games.Count; i++)
+                {
+                    var p = cfg.Games[i];
+                    var row = new ProfileRow { Preset = p, Title = p.Name, First = i == 0, Last = i == cfg.Games.Count - 1 };
+                    row.SetBounds(0, i * RowH, rw, RowH);
+                    row.Click += async (s, e) => await ApplyPreset(p, true);
+                    list.Controls.Add(row);
+                    rows.Add(row);
+                }
+                Controls.Add(list);
+                y += listH;
             }
             if (cfg.Games.Count == 0)
             {
@@ -1413,7 +1498,7 @@ namespace GameDisplaySwitcher
                 }
             }
             catch (Exception ex) { problems.Add(ex.Message); }
-            finally { busy = false; }
+            finally { busy = false; UpdateTimer(); }
 
             RefreshStatus();
             lastOk = problems.Count == 0;
@@ -1445,18 +1530,26 @@ namespace GameDisplaySwitcher
                     missing = 0;
                     // Some drivers reset colour while a game starts up; re-check only during the first
                     // half minute, then leave everything alone while you play.
-                    if ((DateTime.Now - seenAt).TotalSeconds < 30 && ticks % 2 == 0) KeepColour(w);
+                    bool settling = (DateTime.Now - seenAt).TotalSeconds < 30;
+                    if (settling && ticks % 2 == 0) KeepColour(w);
+                    // While you play with the window closed, look in half as often.
+                    timer.Interval = settling || Visible ? 2000 : 4000;
                 }
-                else if (seen && ++missing >= 3)
+                else if (seen)
                 {
-                    watching = null;
-                    seen = false;
-                    if (cfg.AutoRestore)
+                    timer.Interval = 2000;   // looks closed: confirm quickly
+                    if (++missing >= 3)
                     {
-                        await ApplyPreset(cfg.Normal, false);
-                        if (tray != null)
-                            tray.ShowBalloonTip(3000, AppName, "ปิด " + w.Name + " แล้ว คืนค่าปกติให้แล้ว",
-                                lastOk ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                        watching = null;
+                        seen = false;
+                        UpdateTimer();
+                        if (cfg.AutoRestore)
+                        {
+                            await ApplyPreset(cfg.Normal, false);
+                            if (tray != null)
+                                tray.ShowBalloonTip(3000, AppName, "ปิด " + w.Name + " แล้ว คืนค่าปกติให้แล้ว",
+                                    lastOk ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                        }
                     }
                 }
             }

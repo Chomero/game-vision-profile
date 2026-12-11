@@ -37,15 +37,21 @@ namespace GameDisplaySwitcher
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            // Diagnostics (no display changes): --selftest out.txt | --snapshot out.png [main|editor|editor-normal] [amd|nvidia]
+            // Diagnostics (no display changes):
+            //   --selftest out.txt
+            //   --snapshot out.png [main|main-ok|main-error|editor|editor-normal] [amd|nvidia] [defaults]
             if (args.Length >= 2 && args[0] == "--selftest") { SelfTest(args[1]); return 0; }
             if (args.Length >= 2 && args[0] == "--snapshot")
             {
                 if (args.Contains("amd")) ColorControl.Vendor = GpuVendor.Amd;
                 if (args.Contains("nvidia")) ColorControl.Vendor = GpuVendor.Nvidia;
-                Snapshot(args[1], args.Length > 2 && !args[2].StartsWith("amd") && args[2] != "nvidia" ? args[2] : "main");
+                string which = args.Skip(2).FirstOrDefault(a => a.StartsWith("main") || a.StartsWith("editor")) ?? "main";
+                Snapshot(args[1], which, args.Contains("defaults"));
                 return 0;
             }
+
+            // Stay out of the game's way: lower priority than any game, for the whole run.
+            Lightweight.Start();
 
             bool createdNew;
             using (var mutex = new Mutex(true, MutexName, out createdNew))
@@ -94,9 +100,9 @@ namespace GameDisplaySwitcher
             File.WriteAllText(outFile, sb.ToString(), new UTF8Encoding(true));
         }
 
-        static void Snapshot(string outFile, string which)
+        static void Snapshot(string outFile, string which, bool defaults)
         {
-            var cfg = File.Exists(Config.FilePath) ? Config.LoadOrCreate() : Config.Defaults();
+            var cfg = !defaults && File.Exists(Config.FilePath) ? Config.LoadOrCreate() : Config.Defaults();
             Form f;
             if (which.StartsWith("editor"))
             {

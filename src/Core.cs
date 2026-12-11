@@ -752,7 +752,8 @@ namespace GameDisplaySwitcher
         /// <summary>
         /// First-run settings. "Normal" = the current screen settings if the screen is at its full
         /// resolution; if it is currently on a smaller (game) resolution, use full resolution at the
-        /// highest refresh rate with NVIDIA's default vibrance instead.
+        /// highest refresh rate with the card's default colour instead. Games: see below.
+        /// An existing settings.ini is never changed by this.
         /// </summary>
         public static Config Defaults()
         {
@@ -770,20 +771,30 @@ namespace GameDisplaySwitcher
             if (atNative && ColorControl.Get(dev, out colour))
                 ColorControl.SetValue(c.Normal, Clamp(colour, ColorControl.Min, ColorControl.Max));
 
-            c.Games.Add(new Preset
-            {
-                Name = "VALORANT", Width = 1440, Height = 1080, Hz = 144, Vibrance = 90, Saturation = ColorControl.SaturationFromVibrance(90),
-                ProcessName = "VALORANT-Win64-Shipping",
-                LaunchPath = FindRiotClient(),
-                LaunchArgs = "--launch-product=valorant --launch-patchline=live"
-            });
-            c.Games.Add(new Preset
-            {
-                Name = "PUBG", Width = 1720, Height = 1080, Hz = 144, Vibrance = 70, Saturation = ColorControl.SaturationFromVibrance(70),
-                ProcessName = "TslGame",
-                LaunchPath = "steam://rungameid/578080"
-            });
+            // Competitive shooters. Every game starts at 1920 x 1080, 60 Hz: a mode nearly every
+            // monitor has, so a fresh download works on any PC; players set their own in the editor.
+            // Launch links only where the game lives in one store, so it never opens the wrong launcher.
+            c.Games.Add(Game("VALORANT", 90, "VALORANT-Win64-Shipping", FindRiotClient(), "--launch-product=valorant --launch-patchline=live"));
+            c.Games.Add(Game("Counter-Strike 2", 50, "cs2", "steam://rungameid/730"));
+            c.Games.Add(Game("Apex Legends", 50, "r5apex, r5apex_dx12", "steam://rungameid/1172470"));
+            c.Games.Add(Game("PUBG", 70, "TslGame", "steam://rungameid/578080"));
+            c.Games.Add(Game("Overwatch 2", 50, "Overwatch", ""));
+            c.Games.Add(Game("Rainbow Six Siege", 50, "RainbowSix, RainbowSix_Vulkan, RainbowSix_BE", ""));
+            c.Games.Add(Game("Fortnite", 50, "FortniteClient-Win64-Shipping", "com.epicgames.launcher://apps/Fortnite?action=launch&silent=true"));
+            c.Games.Add(Game("Call of Duty", 50, "cod", ""));
+            c.Games.Add(Game("THE FINALS", 50, "Discovery", "steam://rungameid/2073850"));
+            c.Games.Add(Game("Marvel Rivals", 50, "Marvel-Win64-Shipping", "steam://rungameid/2767030"));
             return c;
+        }
+
+        static Preset Game(string name, int vibrance, string process, string launch, string args = "")
+        {
+            return new Preset
+            {
+                Name = name, Width = 1920, Height = 1080, Hz = 60,
+                Vibrance = vibrance, Saturation = ColorControl.SaturationFromVibrance(vibrance),
+                ProcessName = process, LaunchPath = launch ?? "", LaunchArgs = args
+            };
         }
 
         static string FindRiotClient()
