@@ -35,9 +35,15 @@ namespace GameDisplaySwitcher
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            // Diagnostics (no display changes): --selftest out.txt | --snapshot out.png [main|editor]
+            // Diagnostics (no display changes): --selftest out.txt | --snapshot out.png [main|editor|editor-normal] [amd|nvidia]
             if (args.Length >= 2 && args[0] == "--selftest") { SelfTest(args[1]); return 0; }
-            if (args.Length >= 2 && args[0] == "--snapshot") { Snapshot(args[1], args.Length > 2 ? args[2] : "main"); return 0; }
+            if (args.Length >= 2 && args[0] == "--snapshot")
+            {
+                if (args.Contains("amd")) ColorControl.Vendor = GpuVendor.Amd;
+                if (args.Contains("nvidia")) ColorControl.Vendor = GpuVendor.Nvidia;
+                Snapshot(args[1], args.Length > 2 && !args[2].StartsWith("amd") && args[2] != "nvidia" ? args[2] : "main");
+                return 0;
+            }
 
             bool createdNew;
             using (var mutex = new Mutex(true, MutexName, out createdNew))
@@ -67,10 +73,11 @@ namespace GameDisplaySwitcher
             var modes = Display.Modes(dev);
             sb.AppendLine("Modes (" + modes.Count + "):");
             foreach (var m in modes) sb.AppendLine("  " + m);
-            int vib;
-            bool ok = NvApi.GetVibrance(dev, out vib);
-            sb.AppendLine("Vibrance: " + (ok ? vib + "%" : "FAIL - " + NvApi.Error));
-            sb.Append(NvApi.Describe());
+            sb.AppendLine("GPU vendor: " + ColorControl.Vendor + " (PCI " + (Display.PrimaryVendorId() ?? "?") + ")");
+            int colour;
+            bool ok = ColorControl.Get(dev, out colour);
+            sb.AppendLine(ColorControl.Title + ": " + (ok ? ColorControl.Format(colour) : "FAIL - " + ColorControl.Error));
+            sb.Append(ColorControl.IsAmd ? Adl.Describe() : NvApi.Describe());
             var cfg = Config.Defaults();
             foreach (var p in new[] { cfg.Normal }.Concat(cfg.Games))
             {

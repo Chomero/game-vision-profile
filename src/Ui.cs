@@ -1,4 +1,4 @@
-// User interface for Game Display Switcher: theme, custom-drawn controls,
+﻿// User interface for Game Display Switcher: theme, custom-drawn controls,
 // the main window and the profile editor. C# 5 (see build.ps1).
 
 using System;
@@ -17,7 +17,7 @@ namespace GameDisplaySwitcher
 {
     // =====================================================================
     //  Theme. Graphite monochrome; colour only appears inside the little
-    //  screen previews, where it stands for each profile's Digital Vibrance.
+    //  screen previews, where it stands for each profile's colour boost.
     // =====================================================================
     static class Theme
     {
@@ -98,14 +98,14 @@ namespace GameDisplaySwitcher
             }
         }
 
-        public static Run[] Specs(int w, int h, int hz, int vib, float size, Color color)
+        public static Run[] Specs(int w, int h, int hz, string colour, float size, Color color)
         {
             var dot = new Run("·", Num(size), Text3);
             return new[]
             {
                 new Run(w + " × " + h, Num(size), color), dot,
                 new Run(hz + " Hz", Num(size), color), dot,
-                new Run("สี " + vib + "%", UI(size * 0.92f), color)
+                new Run("สี " + colour, UI(size * 0.92f), color)
             };
         }
 
@@ -533,7 +533,7 @@ namespace GameDisplaySwitcher
             TextRenderer.DrawText(g, Title, Theme.For(Title, 12.5f, true), new Rectangle(76, 10, Width - 76 - 110, 26),
                 Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
                 TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-            Theme.DrawRuns(g, Theme.Specs(pr.Width, pr.Height, pr.Hz, pr.Vibrance, 9.5f, Theme.Text2), 76, 36, 18, 6);
+            Theme.DrawRuns(g, Theme.Specs(pr.Width, pr.Height, pr.Hz, ColorControl.Format(pr), 9.5f, Theme.Text2), 76, 36, 18, 6);
 
             int cx = Width - 30, cy = Height / 2;
             if (Active)
@@ -731,11 +731,12 @@ namespace GameDisplaySwitcher
         }
     }
 
-    /// <summary>Horizontal slider (used for Digital Vibrance).</summary>
+    /// <summary>Horizontal slider (used for Digital Vibrance / AMD Saturation).</summary>
     class Slider : HotControl
     {
         int min = 50, max = 100, val = 50;
         bool dragging;
+        public int TickStep = 10;
         public event EventHandler ValueChanged;
 
         public Slider() { Height = 30; }
@@ -799,8 +800,8 @@ namespace GameDisplaySwitcher
             {
                 case Keys.Left: case Keys.Down: Value -= 1; e.Handled = true; return;
                 case Keys.Right: case Keys.Up: Value += 1; e.Handled = true; return;
-                case Keys.PageDown: Value -= 5; e.Handled = true; return;
-                case Keys.PageUp: Value += 5; e.Handled = true; return;
+                case Keys.PageDown: Value -= Math.Max(1, TickStep / 2); e.Handled = true; return;
+                case Keys.PageUp: Value += Math.Max(1, TickStep / 2); e.Handled = true; return;
                 case Keys.Home: Value = min; e.Handled = true; return;
                 case Keys.End: Value = max; e.Handled = true; return;
             }
@@ -814,7 +815,7 @@ namespace GameDisplaySwitcher
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int cy = Height / 2 - 2, xv = XFor(val);
             using (var p = new Pen(Theme.LineStrong))
-                for (int t = min; t <= max; t += 10) { int x = XFor(t); g.DrawLine(p, x, cy + 9, x, cy + 12); }
+                for (int t = min; t <= max; t += Math.Max(1, TickStep)) { int x = XFor(t); g.DrawLine(p, x, cy + 9, x, cy + 12); }
             using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, Left0, cy - 2, Right0 - Left0, 4);
             using (var b = new SolidBrush(Theme.Text2)) g.FillRectangle(b, Left0, cy - 2, xv - Left0, 4);
             int r = (Hover || dragging || Focused) ? 8 : 7;
@@ -976,7 +977,7 @@ namespace GameDisplaySwitcher
     class Readout : Control
     {
         public Mode Current;
-        public int Vibrance = -1;
+        public int Colour = -1;       // vibrance % (NVIDIA) or saturation (AMD); -1 = unknown
         public Preset ActivePreset;   // profile matching the screen right now (null = none)
 
         public Readout()
@@ -1004,10 +1005,10 @@ namespace GameDisplaySwitcher
                 new Theme.Run(Current.W + " × " + Current.H, Theme.Num(17f, true), Theme.Text), dot,
                 new Theme.Run(Current.Hz + " Hz", Theme.Num(17f, true), Theme.Text)
             };
-            if (Vibrance >= 0)
+            if (Colour >= 0)
             {
                 runs.Add(dot);
-                runs.Add(new Theme.Run("สี " + Vibrance + "%", Theme.UI(15f, true), Theme.Text));
+                runs.Add(new Theme.Run("สี " + ColorControl.Format(Colour), Theme.UI(15f, true), Theme.Text));
             }
             Theme.DrawRuns(g, runs, -1, 20, 40, 9);
             Theme.DrawTile(g, new Rectangle(Width - 46, 14, 46, 46), ActivePreset);
@@ -1229,7 +1230,7 @@ namespace GameDisplaySwitcher
                 {
                     Tag = p,
                     Image = Theme.TileBitmap(p, 20),
-                    ShortcutKeyDisplayString = p.Width + "×" + p.Height + "  " + p.Hz + "Hz  สี " + p.Vibrance + "%",
+                    ShortcutKeyDisplayString = p.Width + "×" + p.Height + "  " + p.Hz + "Hz  สี " + ColorControl.Format(p),
                     ShowShortcutKeys = true,
                     Padding = new Padding(0, 3, 0, 3)
                 };
@@ -1269,13 +1270,12 @@ namespace GameDisplaySwitcher
                 else
                     await Task.Delay(700);   // let the driver settle before touching colour
 
-                if (!NvApi.SetVibrance(dev, p.Vibrance))
-                    problems.Add("Digital Vibrance: " + NvApi.Error);
+                if (!ColorControl.Apply(dev, p))
+                    problems.Add(ColorControl.Title + ": " + ColorControl.Error);
                 else
                 {
                     await Task.Delay(500);
-                    int now;
-                    if (NvApi.GetVibrance(dev, out now) && now != p.Vibrance) NvApi.SetVibrance(dev, p.Vibrance);
+                    KeepColour(p);
                 }
 
                 if (p.IsNormal) watching = null;
@@ -1326,7 +1326,7 @@ namespace GameDisplaySwitcher
                     missing = 0;
                     // Some drivers reset colour while a game starts up; re-check only during the first
                     // half minute, then leave everything alone while you play.
-                    if ((DateTime.Now - seenAt).TotalSeconds < 30 && ticks % 2 == 0) KeepVibrance(w);
+                    if ((DateTime.Now - seenAt).TotalSeconds < 30 && ticks % 2 == 0) KeepColour(w);
                 }
                 else if (seen && ++missing >= 3)
                 {
@@ -1344,11 +1344,11 @@ namespace GameDisplaySwitcher
             if (Visible && ticks % 3 == 0) RefreshStatus();
         }
 
-        static void KeepVibrance(Preset p)
+        static void KeepColour(Preset p)
         {
             string dev = Display.PrimaryDevice();
             int now;
-            if (NvApi.GetVibrance(dev, out now) && now != p.Vibrance) NvApi.SetVibrance(dev, p.Vibrance);
+            if (ColorControl.Get(dev, out now) && !ColorControl.Matches(now, p)) ColorControl.Apply(dev, p);
         }
 
         void RefreshStatus()
@@ -1356,11 +1356,11 @@ namespace GameDisplaySwitcher
             if (readout == null) return;
             string dev = Display.PrimaryDevice();
             Mode cur = Display.Current(dev);
-            int vib;
-            bool hasVib = NvApi.GetVibrance(dev, out vib);
-            Func<Preset, bool> isActive = p => cur != null && cur.Same(p.Width, p.Height, p.Hz) && (!hasVib || vib == p.Vibrance);
+            int colour;
+            bool hasColour = ColorControl.Get(dev, out colour);
+            Func<Preset, bool> isActive = p => cur != null && cur.Same(p.Width, p.Height, p.Hz) && (!hasColour || ColorControl.Matches(colour, p));
             readout.Current = cur;
-            readout.Vibrance = hasVib ? vib : -1;
+            readout.Colour = hasColour ? colour : -1;
             readout.ActivePreset = cfg.Games.Concat(new[] { cfg.Normal }).FirstOrDefault(isActive);
             readout.Invalidate();
 
@@ -1573,17 +1573,17 @@ namespace GameDisplaySwitcher
             Controls.Add(btnCurrent);
             y += 74;
 
-            Controls.Add(Theme.Caption("Digital Vibrance", x, y));
+            Controls.Add(Theme.Caption(ColorControl.Title, x, y));
             lblVib = new Label { AutoSize = false, TextAlign = ContentAlignment.MiddleRight, Font = Theme.Num(13f, true), ForeColor = Theme.Text };
             lblVib.SetBounds(x + w - 80, y - 6, 80, 28);
             Controls.Add(lblVib);
-            slider = new Slider { Minimum = 50, Maximum = 100 };
+            slider = new Slider { Minimum = ColorControl.Min, Maximum = ColorControl.Max, TickStep = ColorControl.TickStep };
             slider.SetBounds(x - 8, y + 24, w + 16, 30);
-            slider.ValueChanged += (s, e) => { lblVib.Text = slider.Value + "%"; UpdatePreview(); };
+            slider.ValueChanged += (s, e) => { lblVib.Text = ColorControl.Format(slider.Value); UpdatePreview(); };
             Controls.Add(slider);
             Controls.Add(new Label
             {
-                Text = "50% คือค่าเริ่มต้นของ NVIDIA, 100% คือสดสุด (สเกลเดียวกับ NVIDIA Control Panel)",
+                Text = ColorControl.Hint,
                 ForeColor = Theme.Text3, Font = Theme.UI(8.5f), AutoSize = true, Location = new Point(x - 2, y + 58)
             });
             y += 92;
@@ -1696,8 +1696,8 @@ namespace GameDisplaySwitcher
             fldPath.Text = game ? p.LaunchPath : "";
             fldArgs.Text = game ? p.LaunchArgs : "";
             picker.Select(p.Width, p.Height, p.Hz);
-            slider.Value = Config.Clamp(p.Vibrance, 50, 100);
-            lblVib.Text = slider.Value + "%";
+            slider.Value = Config.Clamp(ColorControl.ValueOf(p), ColorControl.Min, ColorControl.Max);
+            lblVib.Text = ColorControl.Format(slider.Value);
 
             loading = false;
             UpdatePreview();
@@ -1748,14 +1748,14 @@ namespace GameDisplaySwitcher
             }
             var m = picker.Selected;
             if (m != null) { p.Width = m.W; p.Height = m.H; p.Hz = m.Hz; }
-            p.Vibrance = slider.Value;
+            ColorControl.SetValue(p, slider.Value);
         }
 
         void AddGame()
         {
             Commit();
             var cur = Display.Current(dev) ?? new Mode(1920, 1080, 60);
-            var p = new Preset { Name = "เกมใหม่", Width = cur.W, Height = cur.H, Hz = cur.Hz, Vibrance = 50 };
+            var p = new Preset { Name = "เกมใหม่", Width = cur.W, Height = cur.H, Hz = cur.Hz };
             items.Add(p);
             list.Items.Add(p);
             list.SelectedIndex = items.Count - 1;

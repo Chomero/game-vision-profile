@@ -1,5 +1,5 @@
-// Game Display Switcher
-// One click per game: desktop resolution + refresh rate + NVIDIA Digital Vibrance,
+﻿// Game Display Switcher
+// One click per game: desktop resolution + refresh rate + NVIDIA Digital Vibrance / AMD Saturation,
 // and an automatic switch back to the normal settings when the game closes.
 //
 // Built with the C# 5 compiler that ships with the .NET Framework on Windows (see build.ps1),
@@ -23,8 +23,8 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Game Display Switcher")]
 [assembly: System.Reflection.AssemblyProduct("Game Display Switcher")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 namespace GameDisplaySwitcher
 {
@@ -134,6 +134,23 @@ namespace GameDisplaySwitcher
             return firstAttached;
         }
 
+        /// <summary>PCI vendor of the card driving the primary monitor: "10DE" NVIDIA, "1002" AMD (null if unknown).</summary>
+        public static string PrimaryVendorId()
+        {
+            var dd = new DISPLAY_DEVICE();
+            dd.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+            for (uint i = 0; EnumDisplayDevices(null, i, ref dd, 0); i++)
+            {
+                if ((dd.StateFlags & DD_ATTACHED_TO_DESKTOP) != 0 && (dd.StateFlags & DD_PRIMARY_DEVICE) != 0)
+                {
+                    var m = Regex.Match(dd.DeviceID ?? "", "VEN_([0-9A-Fa-f]{4})");
+                    return m.Success ? m.Groups[1].Value.ToUpperInvariant() : null;
+                }
+                dd.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE));
+            }
+            return null;
+        }
+
         public static Mode Current(string dev)
         {
             var dm = NewDevMode();
@@ -182,7 +199,7 @@ namespace GameDisplaySwitcher
                 case -1: return "ไดรเวอร์เปลี่ยนโหมดจอไม่สำเร็จ";
                 case -2: return "จอไม่รองรับโหมดนี้";
                 case -3: return "บันทึกค่าจอไม่ได้";
-                case ERR_NO_SUCH_MODE: return "จอนี้ไม่มีโหมดนี้ (ต้องสร้าง Custom Resolution ใน NVIDIA Control Panel ก่อน)";
+                case ERR_NO_SUCH_MODE: return "จอนี้ไม่มีโหมดนี้ (ต้องสร้าง Custom Resolution ใน " + (ColorControl.IsAmd ? "AMD Software" : "NVIDIA Control Panel") + " ก่อน)";
                 case ERR_READ: return "อ่านค่าจอปัจจุบันไม่ได้";
                 default: return "ผิดพลาด (รหัส " + r + ")";
             }
@@ -353,12 +370,310 @@ namespace GameDisplaySwitcher
     }
 
     // =====================================================================
+    //  AMD Saturation through ADL (AMD Display Library, the API AMD Software uses)
+    // =====================================================================
+    static class Adl
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr LoadLibrary(string fileName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true, SetLastError = true)]
+        static extern IntPtr GetProcAddress(IntPtr module, string procName);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate IntPtr MallocFn(int size);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int CreateFn(MallocFn callback, int enumConnectedAdapters, out IntPtr context);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int AdapterCountFn(IntPtr context, out int count);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int AdapterInfoFn(IntPtr context, IntPtr info, int inputSize);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DisplayInfoFn(IntPtr context, int adapterIndex, out int count, out IntPtr info, int forceDetect);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int ColorGetFn(IntPtr context, int adapterIndex, int displayIndex, int colorType, out int current, out int def, out int min, out int max, out int step);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int ColorSetFn(IntPtr context, int adapterIndex, int displayIndex, int colorType, int value);
+
+        const int COLOR_SATURATION = 4;                       // ADL_DISPLAY_COLOR_SATURATION
+        const int ADAPTER_INFO_SIZE = 1572;                   // sizeof(AdapterInfo) on Windows
+        const int DISPLAY_INFO_SIZE = 552;                    // sizeof(ADLDisplayInfo)
+        const int OFS_ADAPTER_INDEX = 4, OFS_ADAPTER_DISPLAY_NAME = 536;
+        const int OFS_DISPLAY_LOGICAL = 0, OFS_DISPLAY_LOGICAL_ADAPTER = 8, OFS_DISPLAY_INFO_VALUE = 548;
+        const int DISPLAY_CONNECTED_AND_MAPPED = 0x1 | 0x2;
+
+        // ADL allocates display lists through this callback; the delegate must stay alive.
+        static readonly MallocFn malloc = size => Marshal.AllocHGlobal(size);
+
+        static bool tried, ready;
+        static IntPtr context;
+        static AdapterCountFn adapterCount;
+        static AdapterInfoFn adapterInfo;
+        static DisplayInfoFn displayInfo;
+        static ColorGetFn colorGet;
+        static ColorSetFn colorSet;
+        public static string Error = "";
+
+        static T Fn<T>(IntPtr lib, string name) where T : class
+        {
+            IntPtr p = GetProcAddress(lib, name);
+            return p == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer(p, typeof(T)) as T;
+        }
+
+        public static bool Init()
+        {
+            if (tried) return ready;
+            tried = true;
+            try
+            {
+                IntPtr lib = LoadLibrary("atiadlxx.dll");
+                if (lib == IntPtr.Zero && !Environment.Is64BitProcess) lib = LoadLibrary("atiadlxy.dll");
+                if (lib == IntPtr.Zero) { Error = "ไม่พบไดรเวอร์การ์ดจอ AMD"; return false; }
+
+                var create = Fn<CreateFn>(lib, "ADL2_Main_Control_Create");
+                adapterCount = Fn<AdapterCountFn>(lib, "ADL2_Adapter_NumberOfAdapters_Get");
+                adapterInfo = Fn<AdapterInfoFn>(lib, "ADL2_Adapter_AdapterInfo_Get");
+                displayInfo = Fn<DisplayInfoFn>(lib, "ADL2_Display_DisplayInfo_Get");
+                colorGet = Fn<ColorGetFn>(lib, "ADL2_Display_Color_Get");
+                colorSet = Fn<ColorSetFn>(lib, "ADL2_Display_Color_Set");
+                if (create == null || adapterCount == null || adapterInfo == null || displayInfo == null || colorGet == null || colorSet == null)
+                {
+                    Error = "ไดรเวอร์ AMD ไม่มีฟังก์ชันปรับ Saturation (ลองอัปเดตไดรเวอร์)";
+                    return false;
+                }
+                int r = create(malloc, 1, out context);
+                if (r < 0 || context == IntPtr.Zero) { Error = "เริ่มต้น AMD API ไม่ได้ (รหัส " + r + ")"; return false; }
+                ready = true;
+            }
+            catch (Exception ex) { Error = "AMD API: " + ex.Message; }
+            return ready;
+        }
+
+        struct Target
+        {
+            public int Adapter, Display;
+            public string WindowsName;
+        }
+
+        /// <summary>AMD displays driving the given Windows display (all active ones if none match).</summary>
+        static List<Target> Targets(string dev)
+        {
+            var all = new List<Target>();
+            var match = new List<Target>();
+            int n;
+            if (adapterCount(context, out n) < 0 || n <= 0) return all;
+
+            int size = ADAPTER_INFO_SIZE * n;
+            IntPtr buf = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.Copy(new byte[size], 0, buf, size);
+                if (adapterInfo(context, buf, size) < 0) return all;
+                var done = new HashSet<int>();
+                for (int i = 0; i < n; i++)
+                {
+                    IntPtr a = buf + i * ADAPTER_INFO_SIZE;
+                    int index = Marshal.ReadInt32(a, OFS_ADAPTER_INDEX);
+                    string winName = Marshal.PtrToStringAnsi(a + OFS_ADAPTER_DISPLAY_NAME) ?? "";
+                    if (!done.Add(index)) continue;
+
+                    int count;
+                    IntPtr list;
+                    if (displayInfo(context, index, out count, out list, 0) < 0 || list == IntPtr.Zero) continue;
+                    try
+                    {
+                        for (int k = 0; k < count; k++)
+                        {
+                            IntPtr d = list + k * DISPLAY_INFO_SIZE;
+                            int flags = Marshal.ReadInt32(d, OFS_DISPLAY_INFO_VALUE);
+                            if ((flags & DISPLAY_CONNECTED_AND_MAPPED) != DISPLAY_CONNECTED_AND_MAPPED) continue;
+                            if (Marshal.ReadInt32(d, OFS_DISPLAY_LOGICAL_ADAPTER) != index) continue;
+                            var t = new Target { Adapter = index, Display = Marshal.ReadInt32(d, OFS_DISPLAY_LOGICAL), WindowsName = winName };
+                            all.Add(t);
+                            if (dev != null && string.Equals(winName, dev, StringComparison.OrdinalIgnoreCase)) match.Add(t);
+                        }
+                    }
+                    finally { Marshal.FreeHGlobal(list); }
+                }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+            return match.Count > 0 ? match : all;
+        }
+
+        // The app uses AMD Software's Saturation scale: 0..200, 100 = default.
+        // The driver reports its own min/default/max, so map through those.
+        static int ToDriver(int ui, int min, int def, int max)
+        {
+            ui = Math.Max(0, Math.Min(200, ui));
+            if (ui >= 100) return def + (int)Math.Round((ui - 100) / 100.0 * (max - def));
+            return def - (int)Math.Round((100 - ui) / 100.0 * (def - min));
+        }
+
+        static int FromDriver(int v, int min, int def, int max)
+        {
+            if (v >= def) return max > def ? 100 + (int)Math.Round((v - def) * 100.0 / (max - def)) : 100;
+            return def > min ? 100 - (int)Math.Round((def - v) * 100.0 / (def - min)) : 100;
+        }
+
+        public static bool GetSaturation(string dev, out int value)
+        {
+            value = -1;
+            if (!Init()) return false;
+            try
+            {
+                foreach (var t in Targets(dev))
+                {
+                    int cur, def, min, max, step;
+                    if (colorGet(context, t.Adapter, t.Display, COLOR_SATURATION, out cur, out def, out min, out max, out step) >= 0)
+                    {
+                        value = FromDriver(cur, min, def, max);
+                        return true;
+                    }
+                }
+                Error = "อ่านค่า Saturation ไม่ได้ (ไม่พบจอที่ต่อกับการ์ด AMD)";
+            }
+            catch (Exception ex) { Error = "AMD API: " + ex.Message; }
+            return false;
+        }
+
+        public static bool SetSaturation(string dev, int value)
+        {
+            if (!Init()) return false;
+            bool any = false;
+            try
+            {
+                foreach (var t in Targets(dev))
+                {
+                    int cur, def, min, max, step;
+                    if (colorGet(context, t.Adapter, t.Display, COLOR_SATURATION, out cur, out def, out min, out max, out step) < 0)
+                    {
+                        min = 0; def = 100; max = 200;
+                    }
+                    if (colorSet(context, t.Adapter, t.Display, COLOR_SATURATION, ToDriver(value, min, def, max)) >= 0) any = true;
+                }
+                if (!any) Error = "ตั้งค่า Saturation ไม่สำเร็จ";
+            }
+            catch (Exception ex) { Error = "AMD API: " + ex.Message; }
+            return any;
+        }
+
+        public static string Describe()
+        {
+            if (!Init()) return "ADL: " + Error;
+            var sb = new StringBuilder();
+            foreach (var t in Targets(null))
+            {
+                int cur, def, min, max, step;
+                int r = colorGet(context, t.Adapter, t.Display, COLOR_SATURATION, out cur, out def, out min, out max, out step);
+                sb.AppendLine("  amd adapter " + t.Adapter + " display " + t.Display + ": " + t.WindowsName + "  saturation=" +
+                              (r >= 0 ? ("cur " + cur + " def " + def + " min " + min + " max " + max + " step " + step) : "n/a (" + r + ")"));
+            }
+            return sb.ToString();
+        }
+    }
+
+    // =====================================================================
+    //  Colour boost for whichever card drives the primary monitor:
+    //  NVIDIA Digital Vibrance (50..100%) or AMD Saturation (0..200, 100 = default).
+    // =====================================================================
+    enum GpuVendor { Unknown, Nvidia, Amd }
+
+    static class ColorControl
+    {
+        static bool detected;
+        static GpuVendor vendor;
+        public static string Error = "";
+
+        public static GpuVendor Vendor
+        {
+            get
+            {
+                if (!detected) { detected = true; vendor = Detect(); }
+                return vendor;
+            }
+            set { detected = true; vendor = value; }   // for --snapshot previews only
+        }
+
+        static GpuVendor Detect()
+        {
+            string ven = Display.PrimaryVendorId();
+            if (ven == "10DE") return GpuVendor.Nvidia;
+            if (ven == "1002") return GpuVendor.Amd;
+            string dev = Display.PrimaryDevice();
+            int v;
+            if (NvApi.GetVibrance(dev, out v)) return GpuVendor.Nvidia;
+            if (Adl.GetSaturation(dev, out v)) return GpuVendor.Amd;
+            return GpuVendor.Unknown;
+        }
+
+        public static bool IsAmd { get { return Vendor == GpuVendor.Amd; } }
+        public static string Title { get { return IsAmd ? "Saturation" : "Digital Vibrance"; } }
+        public static int Min { get { return IsAmd ? 0 : 50; } }
+        public static int Max { get { return IsAmd ? 200 : 100; } }
+        public static int Default { get { return IsAmd ? 100 : 50; } }
+        public static int TickStep { get { return IsAmd ? 20 : 10; } }
+
+        public static int ValueOf(Preset p) { return IsAmd ? p.Saturation : p.Vibrance; }
+
+        public static void SetValue(Preset p, int value)
+        {
+            if (IsAmd) p.Saturation = value;
+            else p.Vibrance = value;
+        }
+
+        public static string Format(int value) { return IsAmd ? value.ToString() : value + "%"; }
+        public static string Format(Preset p) { return Format(ValueOf(p)); }
+
+        /// <summary>Is the screen already at this profile's colour? (AMD allows 1 step of rounding.)</summary>
+        public static bool Matches(int now, Preset p)
+        {
+            return Math.Abs(now - ValueOf(p)) <= (IsAmd ? 1 : 0);
+        }
+
+        public static string Hint
+        {
+            get
+            {
+                switch (Vendor)
+                {
+                    case GpuVendor.Amd: return "100 คือค่าเริ่มต้นของ AMD, 200 คือสดสุด (สเกลเดียวกับ AMD Software)";
+                    case GpuVendor.Nvidia: return "50% คือค่าเริ่มต้นของ NVIDIA, 100% คือสดสุด (สเกลเดียวกับ NVIDIA Control Panel)";
+                    default: return "ไม่พบการ์ดจอ NVIDIA หรือ AMD ที่ต่อกับจอหลัก จะเปลี่ยนได้แค่ขนาดจอ";
+                }
+            }
+        }
+
+        /// <summary>Same "how far from default towards max" on the other card's scale.</summary>
+        public static int SaturationFromVibrance(int vibrance) { return Config.Clamp(100 + (vibrance - 50) * 2, 0, 200); }
+
+        public static bool Get(string dev, out int value)
+        {
+            value = -1;
+            bool ok;
+            switch (Vendor)
+            {
+                case GpuVendor.Nvidia: ok = NvApi.GetVibrance(dev, out value); Error = NvApi.Error; break;
+                case GpuVendor.Amd: ok = Adl.GetSaturation(dev, out value); Error = Adl.Error; break;
+                default: ok = false; Error = "ปรับสีได้เฉพาะการ์ดจอ NVIDIA และ AMD"; break;
+            }
+            return ok;
+        }
+
+        public static bool Apply(string dev, Preset p)
+        {
+            bool ok;
+            switch (Vendor)
+            {
+                case GpuVendor.Nvidia: ok = NvApi.SetVibrance(dev, p.Vibrance); Error = NvApi.Error; break;
+                case GpuVendor.Amd: ok = Adl.SetSaturation(dev, p.Saturation); Error = Adl.Error; break;
+                default: ok = true; Error = ""; break;   // other cards: resolution only, nothing to do here
+            }
+            return ok;
+        }
+    }
+
+    // =====================================================================
     //  Presets and settings file
     // =====================================================================
     class Preset
     {
         public string Name = "";
-        public int Width = 1920, Height = 1080, Hz = 60, Vibrance = 50;
+        public int Width = 1920, Height = 1080, Hz = 60;
+        public int Vibrance = 50;      // NVIDIA Digital Vibrance, 50..100 %
+        public int Saturation = 100;   // AMD Saturation, 0..200 (100 = default)
         public string ProcessName = "", LaunchPath = "", LaunchArgs = "";
         public string IconPath = "";   // empty = find the game's own icon automatically
         public bool IsNormal;
@@ -367,7 +682,7 @@ namespace GameDisplaySwitcher
 
         public string Summary()
         {
-            return Width + " × " + Height + "  ·  " + Hz + " Hz  ·  สี " + Vibrance + "%";
+            return Width + " × " + Height + "  ·  " + Hz + " Hz  ·  สี " + ColorControl.Format(this);
         }
 
         public bool CanLaunch { get { return !string.IsNullOrWhiteSpace(LaunchPath); } }
@@ -446,23 +761,24 @@ namespace GameDisplaySwitcher
             Mode native = Display.Modes(dev)
                 .OrderByDescending(m => (long)m.W * m.H).ThenByDescending(m => m.Hz)
                 .FirstOrDefault() ?? cur;
-            int vib;
-            if (!NvApi.GetVibrance(dev, out vib)) vib = 50;
-
             bool atNative = cur.W == native.W && cur.H == native.H;
             c.Normal = atNative
-                ? new Preset { Name = "ค่าปกติ", IsNormal = true, Width = cur.W, Height = cur.H, Hz = cur.Hz, Vibrance = Clamp(vib, 50, 100) }
-                : new Preset { Name = "ค่าปกติ", IsNormal = true, Width = native.W, Height = native.H, Hz = native.Hz, Vibrance = 50 };
+                ? new Preset { Name = "ค่าปกติ", IsNormal = true, Width = cur.W, Height = cur.H, Hz = cur.Hz }
+                : new Preset { Name = "ค่าปกติ", IsNormal = true, Width = native.W, Height = native.H, Hz = native.Hz };
+            int colour;
+            if (atNative && ColorControl.Get(dev, out colour))
+                ColorControl.SetValue(c.Normal, Clamp(colour, ColorControl.Min, ColorControl.Max));
+
             c.Games.Add(new Preset
             {
-                Name = "VALORANT", Width = 1440, Height = 1080, Hz = 144, Vibrance = 90,
+                Name = "VALORANT", Width = 1440, Height = 1080, Hz = 144, Vibrance = 90, Saturation = ColorControl.SaturationFromVibrance(90),
                 ProcessName = "VALORANT-Win64-Shipping",
                 LaunchPath = FindRiotClient(),
                 LaunchArgs = "--launch-product=valorant --launch-patchline=live"
             });
             c.Games.Add(new Preset
             {
-                Name = "PUBG", Width = 1720, Height = 1080, Hz = 144, Vibrance = 70,
+                Name = "PUBG", Width = 1720, Height = 1080, Hz = 144, Vibrance = 70, Saturation = ColorControl.SaturationFromVibrance(70),
                 ProcessName = "TslGame",
                 LaunchPath = "steam://rungameid/578080"
             });
@@ -551,6 +867,7 @@ namespace GameDisplaySwitcher
             p.Height = GetInt(d, "Height", 1080);
             p.Hz = GetInt(d, "Hz", 60);
             p.Vibrance = Clamp(GetInt(d, "Vibrance", 50), 50, 100);
+            p.Saturation = Clamp(GetInt(d, "Saturation", ColorControl.SaturationFromVibrance(p.Vibrance)), 0, 200);
             p.ProcessName = Get(d, "Process", "");
             p.LaunchPath = Get(d, "LaunchPath", "");
             p.LaunchArgs = Get(d, "LaunchArgs", "");
@@ -566,6 +883,7 @@ namespace GameDisplaySwitcher
             sb.AppendLine("Height=" + p.Height);
             sb.AppendLine("Hz=" + p.Hz);
             sb.AppendLine("Vibrance=" + p.Vibrance);
+            sb.AppendLine("Saturation=" + p.Saturation);
             if (!p.IsNormal)
             {
                 sb.AppendLine("Process=" + p.ProcessName);
@@ -580,7 +898,8 @@ namespace GameDisplaySwitcher
         {
             var sb = new StringBuilder();
             sb.AppendLine("; Game Display Switcher - settings (edit in the app: \"แก้ไขโปรไฟล์\")");
-            sb.AppendLine("; Vibrance = Digital Vibrance like NVIDIA Control Panel (50 = NVIDIA default, 100 = max)");
+            sb.AppendLine("; Vibrance   = NVIDIA Digital Vibrance like NVIDIA Control Panel (50 = NVIDIA default, 100 = max)");
+            sb.AppendLine("; Saturation = AMD Saturation like AMD Software (100 = AMD default, 200 = max)");
             sb.AppendLine("; Process  = game process name; when it closes the app switches back to [Normal]");
             sb.AppendLine();
             sb.AppendLine("[Settings]");
