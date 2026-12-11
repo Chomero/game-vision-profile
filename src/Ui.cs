@@ -1203,6 +1203,7 @@ namespace GameDisplaySwitcher
         bool lastSticker = true;
 
         Preset watching;      // game we switched to; switch back when its process ends
+        Preset lastApplied;   // profile last clicked: shown as the active one when several match the screen
         bool seen;            // its process has been seen running
         DateTime seenAt;      // when it was first seen
         int missing;          // ticks since it disappeared
@@ -1482,6 +1483,7 @@ namespace GameDisplaySwitcher
                     KeepColour(p);
                 }
 
+                lastApplied = p;
                 if (p.IsNormal) watching = null;
                 else
                 {
@@ -1570,20 +1572,26 @@ namespace GameDisplaySwitcher
             Mode cur = Display.Current(dev);
             int colour;
             bool hasColour = ColorControl.Get(dev, out colour);
-            Func<Preset, bool> isActive = p => cur != null && cur.Same(p.Width, p.Height, p.Hz) && (!hasColour || ColorControl.Matches(colour, p));
+            Func<Preset, bool> matches = p => cur != null && cur.Same(p.Width, p.Height, p.Hz) && (!hasColour || ColorControl.Matches(colour, p));
+            // Several profiles can have the same settings (a game left at the normal resolution and colour).
+            // Mark only one: the profile last clicked, else "normal", else the first game that matches.
+            var matching = cfg.Games.Concat(new[] { cfg.Normal }).Where(matches).ToList();
+            Preset active = lastApplied != null && matching.Contains(lastApplied) ? lastApplied
+                          : matching.Contains(cfg.Normal) ? cfg.Normal
+                          : matching.FirstOrDefault();
             readout.Current = cur;
             readout.Colour = hasColour ? colour : -1;
-            readout.ActivePreset = cfg.Games.Concat(new[] { cfg.Normal }).FirstOrDefault(isActive);
+            readout.ActivePreset = active;
             readout.Invalidate();
 
             foreach (var r in rows)
             {
-                bool a = isActive(r.Preset);
+                bool a = r.Preset == active;
                 if (a != r.Active) { r.Active = a; r.Invalidate(); }
             }
             foreach (var item in trayItems)
             {
-                item.Font = Theme.UI(9.5f, isActive((Preset)item.Tag));
+                item.Font = Theme.UI(9.5f, item.Tag == active);
             }
         }
 
